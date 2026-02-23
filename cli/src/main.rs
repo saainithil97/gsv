@@ -137,6 +137,31 @@ enum Commands {
         #[command(subcommand)]
         action: ChannelAction,
     },
+
+    /// Manage provider authentication (OAuth login for Pro/Max subscriptions)
+    Auth {
+        #[command(subcommand)]
+        action: AuthAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuthAction {
+    /// Login to a provider via OAuth (opens browser for Anthropic Pro/Max)
+    Login {
+        /// Provider to authenticate with (currently only "anthropic")
+        #[arg(default_value = "anthropic")]
+        provider: String,
+    },
+
+    /// Show authentication status for all providers
+    Status,
+
+    /// Logout from a provider (clear OAuth tokens)
+    Logout {
+        /// Provider to logout from
+        provider: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -720,6 +745,7 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Heartbeat { action } => commands::run_heartbeat(&url, token, action).await,
         Commands::Pair { action } => commands::run_pair(&url, token, action).await,
         Commands::Channel { action } => commands::run_channel(action, &url, token, &cfg).await,
+        Commands::Auth { action } => commands::run_auth(&url, token, action).await,
     }
 }
 

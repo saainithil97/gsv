@@ -1,4 +1,4 @@
-import type { GsvConfig, PendingPair } from "../config";
+import type { GsvConfig, OAuthTokens, PendingPair } from "../config";
 import type { ChannelAccountStatus } from "../channel-interface";
 import type { Gateway } from "../gateway/do";
 import type {
@@ -166,6 +166,34 @@ export type RpcMethods = {
   "config.set": {
     params: { path: string; value: unknown };
     result: { ok: true; path: string };
+  };
+
+  "auth.startOAuth": {
+    params: { provider: string };
+    result: { authorizeUrl: string; nonce: string };
+  };
+
+  "auth.completeOAuth": {
+    params: { provider: string; code: string; nonce: string };
+    result: { ok: true; provider: string; expiresAt: number };
+  };
+
+  "auth.status": {
+    params: undefined;
+    result: {
+      providers: Record<
+        string,
+        {
+          type: "oauth" | "apiKey" | "none";
+          expiresAt?: number;
+        }
+      >;
+    };
+  };
+
+  "auth.logout": {
+    params: { provider: string };
+    result: { ok: true; provider: string };
   };
 
   "skills.status": {

@@ -2,6 +2,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use cliclack::input;
 use gsv::config;
 use gsv::connection::Connection;
 use gsv::gateway_client::GatewayClient;
@@ -9,8 +10,8 @@ use gsv::protocol::Frame;
 use serde_json::json;
 
 use crate::{
-    ChannelAction, ConfigAction, DiscordAction, HeartbeatAction, PairAction, SessionAction,
-    SkillsAction, ToolsAction, WhatsAppAction,
+    AuthAction, ChannelAction, ConfigAction, DiscordAction, HeartbeatAction, PairAction,
+    SessionAction, SkillsAction, ToolsAction, WhatsAppAction,
 };
 
 pub(crate) async fn run_client(
@@ -1220,6 +1221,147 @@ fn format_content(content: &serde_json::Value) -> String {
     }
 
     content.to_string()
+}
+
+pub(crate) async fn run_auth(
+    url: &str,
+    token: Option<String>,
+    action: AuthAction,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let client = GatewayClient::connect(url, token).await?;
+
+    match action {
+        AuthAction::Login { provider } => {
+            println!("Starting OAuth login for {}...", provider);
+            println!(
+                "This authenticates using your Anthropic Pro/Max subscription."
+            );
+            println!();
+
+            // 1. Get authorize URL from gateway
+            let result = client.auth_start_oauth(provider.clone()).await?;
+            let authorize_url = result
+                .get("authorizeUrl")
+                .and_then(|v| v.as_str())
+                .ok_or("Missing authorizeUrl in response")?;
+            let nonce = result
+                .get("nonce")
+                .and_then(|v| v.as_str())
+                .ok_or("Missing nonce in response")?
+                .to_string();
+
+            // 2. Open browser
+            println!("Opening browser for authorization...");
+            println!();
+            println!("If the browser doesn't open, visit this URL manually:");
+            println!("  {}", authorize_url);
+            println!();
+
+            // Try platform-specific browser open
+            let _ = open_url(authorize_url);
+
+            // 3. Prompt for code
+            println!("After authorizing, you'll see a code on the page.");
+            let code: String = input("Paste the authorization code here")
+                .placeholder("paste code...")
+                .interact()?;
+
+            if code.trim().is_empty() {
+                println!("No code provided. Login cancelled.");
+                return Ok(());
+            }
+
+            // 4. Complete OAuth flow
+            println!("Exchanging code for tokens...");
+            let result = client
+                .auth_complete_oauth(provider.clone(), code.trim().to_string(), nonce)
+                .await?;
+
+            if let Some(expires_at) = result.get("expiresAt").and_then(|v| v.as_i64()) {
+                let expires = chrono::DateTime::from_timestamp(expires_at / 1000, 0)
+                    .map(|d| d.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+                println!(
+                    "Successfully authenticated with {}! Token expires: {}",
+                    provider, expires
+                );
+            } else {
+                println!("Successfully authenticated with {}!", provider);
+            }
+        }
+
+        AuthAction::Status => {
+            let result = client.auth_status().await?;
+
+            if let Some(providers) = result.get("providers").and_then(|p| p.as_object()) {
+                if providers.is_empty() {
+                    println!("No providers configured.");
+                } else {
+                    println!("Provider authentication status:");
+                    println!();
+                    for (name, info) in providers {
+                        let auth_type = info
+                            .get("type")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or("none");
+                        let status = match auth_type {
+                            "oauth" => {
+                                let expires_str = info
+                                    .get("expiresAt")
+                                    .and_then(|v| v.as_i64())
+                                    .and_then(|ts| chrono::DateTime::from_timestamp(ts / 1000, 0))
+                                    .map(|d| {
+                                        if d.timestamp_millis() < chrono::Utc::now().timestamp_millis()
+                                        {
+                                            format!(
+                                                " (expired, will auto-refresh)",
+                                            )
+                                        } else {
+                                            format!(
+                                                " (expires: {})",
+                                                d.format("%Y-%m-%d %H:%M UTC")
+                                            )
+                                        }
+                                    })
+                                    .unwrap_or_default();
+                                format!("OAuth{}", expires_str)
+                            }
+                            "apiKey" => "API Key".to_string(),
+                            _ => "Not configured".to_string(),
+                        };
+                        println!("  {}: {}", name, status);
+                    }
+                }
+            } else {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+        }
+
+        AuthAction::Logout { provider } => {
+            client.auth_logout(provider.clone()).await?;
+            println!("Logged out from {} (OAuth tokens cleared).", provider);
+        }
+    }
+
+    Ok(())
+}
+
+fn open_url(url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn()?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn()?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/c", "start", "", url])
+            .spawn()?;
+    }
+    Ok(())
 }
 
 fn render_qr_terminal(data: &str) -> Result<(), Box<dyn std::error::Error>> {

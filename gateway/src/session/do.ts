@@ -6,7 +6,11 @@ import type {
   MediaAttachment,
   SessionChannelContext,
 } from "../protocol/channel";
-import type { GsvConfig } from "../config";
+import type { GsvConfig, OAuthTokens } from "../config";
+import {
+  refreshOAuthToken,
+  isTokenExpired,
+} from "../auth/oauth";
 import type { SkillSummary } from "../skills";
 import type {
   Message,
@@ -1265,12 +1269,12 @@ export class Session extends DurableObject<Env> {
     }
 
     const provider = effectiveModel.provider;
-    const apiKey = (config.apiKeys as Record<string, string | undefined>)[
-      provider
-    ];
-    if (!apiKey) {
+    let apiKey: string;
+    try {
+      apiKey = await this.resolveApiKey(config, provider);
+    } catch {
       console.error(
-        `[Session] Cannot compact: no API key for provider ${provider}`,
+        `[Session] Cannot compact: no API key or OAuth token for provider ${provider}`,
       );
       return false;
     }
@@ -1395,6 +1399,69 @@ export class Session extends DurableObject<Env> {
     );
   }
 
+  /**
+   * Resolve the API key for a provider, preferring OAuth tokens over static API keys.
+   * If an OAuth token is expired, it will be refreshed automatically.
+   * Handles the race condition where multiple sessions may try to refresh
+   * simultaneously by re-reading config on refresh failure.
+   */
+  private async resolveApiKey(
+    config: GsvConfig,
+    provider: string,
+  ): Promise<string> {
+    // Prefer OAuth token if available
+    const oauthCreds = config.oauthTokens?.[provider];
+    if (oauthCreds) {
+      if (isTokenExpired(oauthCreds)) {
+        console.log(`[Session] OAuth token expired for ${provider}, refreshing...`);
+        try {
+          const refreshed = await refreshOAuthToken(provider, oauthCreds.refreshToken);
+          // Update stored tokens via gateway DO
+          const gateway = this.env.GATEWAY.get(
+            this.env.GATEWAY.idFromName("singleton"),
+          );
+          await gateway.setOAuthTokens(provider, refreshed);
+          console.log(
+            `[Session] OAuth token refreshed for ${provider}, new expiry: ${new Date(refreshed.expiresAt).toISOString()}`,
+          );
+          return refreshed.accessToken;
+        } catch (e) {
+          // Another session may have already refreshed (invalidating our refresh token).
+          // Re-read config to check if a fresh token is now available.
+          console.warn(
+            `[Session] OAuth token refresh failed for ${provider}, checking if another session refreshed: ${e}`,
+          );
+          const gateway = this.env.GATEWAY.get(
+            this.env.GATEWAY.idFromName("singleton"),
+          );
+          const freshConfig: GsvConfig = await gateway.getConfig();
+          const freshCreds = freshConfig.oauthTokens?.[provider];
+          if (freshCreds && !isTokenExpired(freshCreds)) {
+            console.log(
+              `[Session] Found fresh OAuth token from concurrent refresh for ${provider}`,
+            );
+            return freshCreds.accessToken;
+          }
+          throw new Error(
+            `OAuth token refresh failed for provider ${provider}. Please re-authenticate with 'gsv auth login ${provider}'.`,
+          );
+        }
+      }
+      return oauthCreds.accessToken;
+    }
+
+    // Fall back to static API key
+    const apiKey = (config.apiKeys as Record<string, string | undefined>)[
+      provider
+    ];
+    if (!apiKey) {
+      throw new Error(
+        `No API key or OAuth token configured for provider: ${provider}`,
+      );
+    }
+    return apiKey;
+  }
+
   private async callLlm(): Promise<AssistantMessage> {
     const gateway = this.env.GATEWAY.get(
       this.env.GATEWAY.idFromName("singleton"),
@@ -1415,13 +1482,7 @@ export class Session extends DurableObject<Env> {
       throw new Error(`Model not found: ${provider}/${modelId}`);
     }
 
-    const apiKey = (config.apiKeys as Record<string, string | undefined>)[
-      provider
-    ];
-
-    if (!apiKey) {
-      throw new Error(`API key not configured for provider: ${provider}`);
-    }
+    const apiKey = await this.resolveApiKey(config, provider);
 
     // Build system prompt from workspace files + config
     // the compaction size check and the actual LLM call).

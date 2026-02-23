@@ -45,6 +45,12 @@ export interface AgentBinding {
   };
 }
 
+export interface OAuthTokens {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number; // Unix timestamp ms
+}
+
 export type TranscriptionProvider = "workers-ai" | "openai";
 
 export interface TranscriptionConfig {
@@ -180,6 +186,9 @@ export interface GsvConfig {
     openrouter?: string;
   };
 
+  // OAuth tokens for providers that support subscription-based auth (e.g., Anthropic Pro/Max)
+  oauthTokens: Record<string, OAuthTokens>;
+
   // Timeouts
   timeouts: {
     llmMs: number;
@@ -225,6 +234,7 @@ export interface GsvConfig {
 export type GsvConfigInput = {
   model?: Partial<GsvConfig["model"]>;
   apiKeys?: Partial<GsvConfig["apiKeys"]>;
+  oauthTokens?: Record<string, OAuthTokens>;
   timeouts?: Partial<GsvConfig["timeouts"]>;
   auth?: Partial<GsvConfig["auth"]>;
   transcription?: Partial<TranscriptionConfig>;

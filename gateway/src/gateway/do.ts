@@ -15,7 +15,14 @@ import {
   toErrorShape,
 } from "../shared/utils";
 import { DEFAULT_CONFIG } from "../config/defaults";
-import { GsvConfig, GsvConfigInput, mergeConfig, PendingPair } from "../config";
+import {
+  GsvConfig,
+  GsvConfigInput,
+  OAuthTokens,
+  mergeConfig,
+  PendingPair,
+} from "../config";
+import type { PendingOAuthFlow } from "../auth/oauth";
 import { getDefaultAgentId } from "../config/parsing";
 import {
   HeartbeatState,
@@ -264,6 +271,11 @@ export class Gateway extends DurableObject<Env> {
     this.ctx.storage.kv,
     { prefix: "pendingPairs:" },
   );
+
+  // Pending OAuth flows (key: nonce)
+  readonly pendingOAuthFlows = PersistedObject<
+    Record<string, PendingOAuthFlow>
+  >(this.ctx.storage.kv, { prefix: "pendingOAuthFlows:" });
 
   // Heartbeat scheduler state (persisted to survive DO eviction)
   heartbeatScheduler = PersistedObject<{ initialized: boolean }>(
@@ -1218,15 +1230,39 @@ export class Gateway extends DurableObject<Env> {
       ...full.auth,
       token: full.auth.token ? "***" : undefined,
     };
+    const oauthTokens = Object.fromEntries(
+      Object.entries(full.oauthTokens ?? {}).map(([key, value]) => [
+        key,
+        {
+          accessToken: "***",
+          refreshToken: "***",
+          expiresAt: value.expiresAt,
+        },
+      ]),
+    );
     return {
       ...full,
       apiKeys,
       auth,
+      oauthTokens,
     };
   }
 
   getConfig(): GsvConfig {
     return this.getFullConfig();
+  }
+
+  // ── OAuth token helpers ──
+
+  setOAuthTokens(provider: string, tokens: OAuthTokens): void {
+    const existing = (this.configStore["oauthTokens"] as Record<string, OAuthTokens> | undefined) ?? {};
+    this.configStore["oauthTokens"] = { ...existing, [provider]: tokens };
+  }
+
+  deleteOAuthTokens(provider: string): void {
+    const existing = (this.configStore["oauthTokens"] as Record<string, OAuthTokens> | undefined) ?? {};
+    const { [provider]: _, ...rest } = existing;
+    this.configStore["oauthTokens"] = rest;
   }
 
   broadcastToSession(sessionKey: string, payload: ChatEventPayload): void {

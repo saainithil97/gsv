@@ -44,6 +44,12 @@ import {
   handleCronRuns,
 } from "./cron";
 import { handleConfigGet, handleConfigSet } from "./config";
+import {
+  handleAuthStartOAuth,
+  handleAuthCompleteOAuth,
+  handleAuthStatus,
+  handleAuthLogout,
+} from "./auth";
 import { handleConnect } from "./connect";
 import { handleSkillsStatus, handleSkillsUpdate } from "./skills";
 import {
@@ -86,6 +92,10 @@ export function buildRpcHandlers(): Partial<{ [M in RpcMethod]: Handler<M> }> {
     "channel.logout": handleChannelLogout,
     "config.get": handleConfigGet,
     "config.set": handleConfigSet,
+    "auth.startOAuth": handleAuthStartOAuth,
+    "auth.completeOAuth": handleAuthCompleteOAuth,
+    "auth.status": handleAuthStatus,
+    "auth.logout": handleAuthLogout,
     "skills.status": handleSkillsStatus,
     "skills.update": handleSkillsUpdate,
     "heartbeat.trigger": handleHeartbeatTrigger,

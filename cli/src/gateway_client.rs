@@ -275,6 +275,45 @@ impl GatewayClient {
         }
     }
 
+    // ── OAuth auth methods ──
+
+    pub async fn auth_start_oauth(&self, provider: String) -> GatewayResult<Value> {
+        self.request(
+            "auth.startOAuth",
+            Some(json!({ "provider": provider })),
+        )
+        .await
+    }
+
+    pub async fn auth_complete_oauth(
+        &self,
+        provider: String,
+        code: String,
+        nonce: String,
+    ) -> GatewayResult<Value> {
+        self.request(
+            "auth.completeOAuth",
+            Some(json!({
+                "provider": provider,
+                "code": code,
+                "nonce": nonce,
+            })),
+        )
+        .await
+    }
+
+    pub async fn auth_status(&self) -> GatewayResult<Value> {
+        self.request::<()>("auth.status", None).await
+    }
+
+    pub async fn auth_logout(&self, provider: String) -> GatewayResult<Value> {
+        self.request(
+            "auth.logout",
+            Some(json!({ "provider": provider })),
+        )
+        .await
+    }
+
     pub async fn chat_send(&self, session_key: String, message: String) -> GatewayResult<Value> {
         let run_id = uuid::Uuid::new_v4().to_string();
         self.request(

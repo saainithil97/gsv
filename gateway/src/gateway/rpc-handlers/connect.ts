@@ -188,6 +188,10 @@ export const handleConnect: Handler<"connect"> = async (ctx) => {
         "channel.login",
         "channel.logout",
         "channels.list",
+        "auth.startOAuth",
+        "auth.completeOAuth",
+        "auth.status",
+        "auth.logout",
       ],
       events: [
         "chat",

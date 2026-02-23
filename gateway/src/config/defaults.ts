@@ -6,6 +6,7 @@ export const DEFAULT_CONFIG: GsvConfig = {
     id: "claude-sonnet-4-20250514",
   },
   apiKeys: {},
+  oauthTokens: {},
   timeouts: {
     llmMs: 300_000, // 5 minutes
     toolMs: 60_000, // 1 minute
