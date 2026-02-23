@@ -253,6 +253,7 @@ export const handleChatSend: Handler<"chat.send"> = async ({ gw, params }) => {
   return {
     status: "started",
     runId: result.runId,
+    sessionKey: canonicalSessionKey,
     directives:
       directives.hasThinkDirective || directives.hasModelDirective
         ? {

@@ -1,6 +1,6 @@
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use cliclack::input;
 use gsv::config;
@@ -25,7 +25,9 @@ pub(crate) async fn run_client(
     // Flag to track when we've received a final/error response
     let response_received = Arc::new(AtomicBool::new(false));
     let response_received_clone = response_received.clone();
-    let session_key_owned = session_key.to_string();
+    // Session key is shared so send_chat can update it with the server-canonical key
+    let session_key_filter = Arc::new(Mutex::new(session_key.to_string()));
+    let session_key_filter_clone = session_key_filter.clone();
 
     let conn = Connection::connect_with_options(
         url,
@@ -41,7 +43,8 @@ pub(crate) async fn run_client(
                         if let Some(event_session) =
                             payload.get("sessionKey").and_then(|s| s.as_str())
                         {
-                            if event_session != session_key_owned {
+                            let expected = session_key_filter_clone.lock().unwrap();
+                            if event_session != expected.as_str() {
                                 return;
                             }
                         }
@@ -85,7 +88,12 @@ pub(crate) async fn run_client(
 
     if let Some(msg) = message {
         // One-shot mode: send message and wait for response
-        let was_command = send_chat(&gateway, session_key, &msg).await?;
+        let (was_command, canonical_key) = send_chat(&gateway, session_key, &msg).await?;
+
+        // Update the session key filter with the server-canonical key
+        if let Some(key) = canonical_key {
+            *session_key_filter.lock().unwrap() = key;
+        }
 
         // Only wait for chat event if this wasn't a command/directive
         if !was_command {
@@ -126,7 +134,12 @@ pub(crate) async fn run_client(
             // Reset response flag
             response_received.store(false, Ordering::SeqCst);
 
-            let was_command = send_chat(&gateway, session_key, line).await?;
+            let (was_command, canonical_key) = send_chat(&gateway, session_key, line).await?;
+
+            // Update the session key filter with the server-canonical key
+            if let Some(key) = canonical_key {
+                *session_key_filter.lock().unwrap() = key;
+            }
 
             // Only wait for chat event if this wasn't a command/directive
             if !was_command {
@@ -1160,14 +1173,21 @@ pub(crate) async fn run_session(
     Ok(())
 }
 
+/// Returns (was_command, canonical_session_key)
 async fn send_chat(
     client: &GatewayClient,
     session_key: &str,
     message: &str,
-) -> Result<bool, Box<dyn std::error::Error>> {
+) -> Result<(bool, Option<String>), Box<dyn std::error::Error>> {
     let payload = client
         .chat_send(session_key.to_string(), message.to_string())
         .await?;
+
+    // Extract the server-canonical session key from the response
+    let canonical_key = payload
+        .get("sessionKey")
+        .and_then(|s| s.as_str())
+        .map(|s| s.to_string());
 
     if let Some(status) = payload.get("status").and_then(|s| s.as_str()) {
         match status {
@@ -1178,19 +1198,19 @@ async fn send_chat(
                 if let Some(error) = payload.get("error").and_then(|e| e.as_str()) {
                     eprintln!("Error: {}", error);
                 }
-                return Ok(true);
+                return Ok((true, canonical_key));
             }
             "directive-only" => {
                 if let Some(response) = payload.get("response").and_then(|r| r.as_str()) {
                     println!("{}", response);
                 }
-                return Ok(true);
+                return Ok((true, canonical_key));
             }
             _ => {}
         }
     }
 
-    Ok(false) // Wait for chat event
+    Ok((false, canonical_key)) // Wait for chat event
 }
 
 fn format_content(content: &serde_json::Value) -> String {
