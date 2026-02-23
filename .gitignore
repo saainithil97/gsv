@@ -10,5 +10,8 @@ bun.lock
 package-lock.json
 .vitepress/cache/
 
+# Build output
+release/
+
 # Alchemy state
 .alchemy/
